@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SysDesProj.Client/SysDesProj.Client.csproj" />
+  <Project Path="SysDesProj/SysDesProj.csproj" />
+</Solution>

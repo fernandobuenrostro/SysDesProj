@@ -1,0 +1,155 @@
+@page "/"
+@page "/transactions"
+@inject SysDesProj.Client.Services.TransactionService TxService
+@using SysDesProj.Client.Models
+@using Microsoft.JSInterop
+
+<h3>Purchase History</h3>
+
+<div class="row">
+    <div class="col-md-3">
+        <label>Start Date</label>
+        <input type="date" @bind="StartDate" class="form-control" />
+    </div>
+    <div class="col-md-3">
+        <label>End Date</label>
+        <input type="date" @bind="EndDate" class="form-control" />
+    </div>
+    <div class="col-md-3">
+        <label>Category</label>
+        <select class="form-select" @bind="SelectedCategory">
+            @foreach (var c in Categories)
+            {
+                <option value="@c">@c</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-3 d-flex align-items-end">
+        <button class="btn btn-primary me-2" @onclick="Search">Search</button>
+        <button class="btn btn-secondary" @onclick="ExportCsv">Export CSV</button>
+    </div>
+</div>
+
+<div class="row mt-2">
+    <div class="col-md-3">
+        <label>Min Amount</label>
+        <input type="number" step="0.01" class="form-control" @bind="MinAmount" />
+    </div>
+    <div class="col-md-3">
+        <label>Max Amount</label>
+        <input type="number" step="0.01" class="form-control" @bind="MaxAmount" />
+    </div>
+</div>
+
+<div class="mt-3">
+    @if (!Searched)
+    {
+        <p>Please select a date range and click Search.</p>
+    }
+    else if (Filtered == null || !Filtered.Any())
+    {
+        <div class="alert alert-info">No results for the provided search criteria.</div>
+    }
+    else
+    {
+        <div style="max-height:400px; overflow:auto; border:1px solid #ccc; padding:8px;">
+            <table class="table table-sm">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Merchant</th>
+                        <th>Category</th>
+                        <th class="text-end">Amount</th>
+                        <th>Tax Deductible</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in Filtered)
+                    {
+                        <tr>
+                            <td>@t.Date.ToString("yyyy-MM-dd")</td>
+                            <td>@t.Merchant</td>
+                            <td>@t.Category</td>
+                            <td class="text-end">@t.Amount.ToString("C")</td>
+                            <td>
+                                <input type="checkbox" class="form-check-input" @bind="t.IsTaxDeductible" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="mt-2">
+            <strong>Total Amount: </strong>@Filtered.Sum(f => f.Amount).ToString("C")
+        </div>
+        <div class="mt-1">
+            <strong>Total Tax Deductible Amount: </strong>@Filtered.Where(f => f.IsTaxDeductible).Sum(f => f.Amount).ToString("C")
+        </div>
+    }
+</div>
+
+@code {
+    private DateTime StartDate { get; set; } = DateTime.Today.AddMonths(-1);
+    private DateTime EndDate { get; set; } = DateTime.Today;
+
+    private IEnumerable<Transaction> Filtered;
+    private bool Searched = false;
+
+    private string SelectedCategory { get; set; } = "All";
+    private decimal? MinAmount { get; set; }
+    private decimal? MaxAmount { get; set; }
+    private IEnumerable<string> Categories { get; set; }
+
+    [Inject] IJSRuntime JS { get; set; }
+
+    protected override void OnInitialized()
+    {
+        // default search
+        Filtered = Enumerable.Empty<Transaction>();
+        Categories = new[] { "All" }.Concat(TxService.GetCategories());
+    }
+
+    private void Search()
+    {
+        Searched = true;
+        var q = TxService.GetTransactions(StartDate, EndDate);
+        if (!string.IsNullOrEmpty(SelectedCategory) && SelectedCategory != "All")
+            q = q.Where(t => t.Category == SelectedCategory);
+        if (MinAmount.HasValue)
+            q = q.Where(t => t.Amount >= MinAmount.Value);
+        if (MaxAmount.HasValue)
+            q = q.Where(t => t.Amount <= MaxAmount.Value);
+
+        Filtered = q.ToList();
+    }
+
+    private async Task ExportCsv()
+    {
+        if (Filtered == null || !Filtered.Any())
+        {
+            await JS.InvokeVoidAsync("alert", "No data to export");
+            return;
+        }
+
+        var csv = new System.Text.StringBuilder();
+        csv.AppendLine("Date,Merchant,Category,Amount,TaxDeductible");
+        foreach (var t in Filtered)
+        {
+            csv.AppendLine($"{t.Date:yyyy-MM-dd},{Escape(t.Merchant)},{Escape(t.Category)},{t.Amount},{t.IsTaxDeductible}");
+        }
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(csv.ToString());
+        var base64 = Convert.ToBase64String(bytes);
+        await JS.InvokeVoidAsync("downloadFileFromBase64", "transactions.csv", base64);
+    }
+
+    private string Escape(string s)
+    {
+        if (s.Contains(",") || s.Contains("\"") || s.Contains("\n"))
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
+        return s;
+    }
+
+
+}
